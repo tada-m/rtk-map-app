@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   getAuth,
   onAuthStateChanged,
@@ -20,6 +20,24 @@ import {
   getDoc,
   getFirestore,
 } from "firebase/firestore";
+
+/* MUI imports for sortable table */
+import Box from "@mui/material/Box";
+import Paper from "@mui/material/Paper";
+import Table from "@mui/material/Table";
+import TableBody from "@mui/material/TableBody";
+import TableCell from "@mui/material/TableCell";
+import TableContainer from "@mui/material/TableContainer";
+import TableHead from "@mui/material/TableHead";
+import TablePagination from "@mui/material/TablePagination";
+import TableRow from "@mui/material/TableRow";
+import TableSortLabel from "@mui/material/TableSortLabel";
+import Toolbar from "@mui/material/Toolbar";
+import Typography from "@mui/material/Typography";
+import Checkbox from "@mui/material/Checkbox";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import Switch from "@mui/material/Switch";
+import { visuallyHidden } from "@mui/utils";
 
 export default function TeacherPage() {
   const [authed, setAuthed] = useState(false);
@@ -264,15 +282,241 @@ function TeacherDashboard() {
     fetchData();
   }, [user]);
 
+  const excludeEmails = [
+    "t2430082@gl.cc.uec.ac.jp",
+    "n-urata@seig-boys.jp",
+    "masa.tkg.1218@gmail.com",
+    "tmtmwork68@gmail.com",
+    "r-morohashi@seig-boys.jp",
+    // ここに非表示にしたいメールアドレスを追加
+  ];
+
   // 検索フィルタ（部分一致: クラス・学籍番号・名前）
-  const filteredUsers = users.filter((u) => {
-    const s = search.trim().toLowerCase();
+  const filteredUsers = users
+    .filter((u) => !excludeEmails.includes(u.email))
+    .filter((u) => {
+      const s = search.trim().toLowerCase();
+      if (!s) return true; // 検索欄が空なら全員表示
+      return (
+        (u.class && u.class.toLowerCase().includes(s)) ||
+        (u.studentId && u.studentId.toLowerCase().includes(s)) ||
+        (u.name && u.name.toLowerCase().includes(s))
+      );
+    });
+
+  /* --- MUI テーブル用ロジック --- */
+  type Row = {
+    uid: string;
+    class?: string;
+    studentId?: string;
+    name?: string;
+    email: string;
+    learningCount: number;
+    problemCount: number;
+  };
+
+  type Order = "asc" | "desc";
+
+  function descendingComparator<T>(a: T, b: T, orderBy: keyof T) {
+    const av = (a as any)[orderBy];
+    const bv = (b as any)[orderBy];
+    // undefined/null を末尾にソートする (安定かつ安全)
+    if (av == null && bv == null) return 0;
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    if (bv < av) return -1;
+    if (bv > av) return 1;
+    return 0;
+  }
+
+  function getComparator(
+    order: Order,
+    orderBy: keyof Row
+  ): (a: Row, b: Row) => number {
+    return order === "desc"
+      ? (a, b) => descendingComparator(a, b, orderBy)
+      : (a, b) => -descendingComparator(a, b, orderBy);
+  }
+
+  const [order, setOrder] = useState<Order>("asc");
+  const [orderBy, setOrderBy] = useState<keyof Row>("name");
+  const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(10);
+  const [dense, setDense] = useState(false);
+
+  const rows: Row[] = filteredUsers.map((u) => ({
+    uid: u.uid,
+    class: u.class,
+    studentId: u.studentId,
+    name: u.name,
+    email: u.email,
+    learningCount: u.learningLog?.length ?? 0,
+    problemCount: u.problemRecords?.length ?? 0,
+  }));
+
+  const handleRequestSort = (
+    event: React.MouseEvent<unknown>,
+    property: keyof Row
+  ) => {
+    const isAsc = orderBy === property && order === "asc";
+    setOrder(isAsc ? "desc" : "asc");
+    setOrderBy(property);
+  };
+
+  const handleSelectAllClick = (event: React.ChangeEvent<HTMLInputElement>) => {
+    if (event.target.checked) {
+      const newSelecteds = rows.map((n) => n.uid);
+      setSelectedIds(newSelecteds);
+      return;
+    }
+    setSelectedIds([]);
+  };
+
+  const handleClick = (event: React.MouseEvent<unknown>, uid: string) => {
+    const selectedIndex = selectedIds.indexOf(uid);
+    let newSelected: readonly string[] = [];
+
+    if (selectedIndex === -1) {
+      newSelected = newSelected.concat(selectedIds, uid);
+    } else if (selectedIndex === 0) {
+      newSelected = newSelected.concat(selectedIds.slice(1));
+    } else if (selectedIndex === selectedIds.length - 1) {
+      newSelected = newSelected.concat(selectedIds.slice(0, -1));
+    } else if (selectedIndex > 0) {
+      newSelected = newSelected.concat(
+        selectedIds.slice(0, selectedIndex),
+        selectedIds.slice(selectedIndex + 1)
+      );
+    }
+    setSelectedIds(newSelected);
+  };
+
+  const handleChangePage = (event: unknown, newPage: number) => {
+    setPage(newPage);
+  };
+
+  const handleChangeRowsPerPage = (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    setRowsPerPage(parseInt(event.target.value, 10));
+    setPage(0);
+  };
+
+  const handleChangeDense = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setDense(event.target.checked);
+  };
+
+  const emptyRows =
+    page > 0 ? Math.max(0, (1 + page) * rowsPerPage - rows.length) : 0;
+
+  const visibleRows = React.useMemo(
+    () =>
+      [...rows]
+        .sort(getComparator(order, orderBy as keyof Row))
+        .slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage),
+    [rows, order, orderBy, page, rowsPerPage]
+  );
+
+  function EnhancedTableHead(props: {
+    numSelected: number;
+    onSelectAllClick: (e: React.ChangeEvent<HTMLInputElement>) => void;
+    order: Order;
+    orderBy: keyof Row;
+    onRequestSort: (e: React.MouseEvent<unknown>, property: keyof Row) => void;
+    rowCount: number;
+  }) {
+    const {
+      onSelectAllClick,
+      order,
+      orderBy,
+      numSelected,
+      rowCount,
+      onRequestSort,
+    } = props;
+    const headCells: { id: keyof Row; numeric?: boolean; label: string }[] = [
+      { id: "class", label: "クラス" },
+      { id: "studentId", label: "学籍番号" },
+      { id: "name", label: "名前" },
+      { id: "email", label: "メールアドレス" },
+      { id: "learningCount", numeric: true, label: "学習記録件数" },
+      { id: "problemCount", numeric: true, label: "問題記録件数" },
+    ];
+    const createSortHandler =
+      (property: keyof Row) => (event: React.MouseEvent<unknown>) => {
+        onRequestSort(event, property);
+      };
+
     return (
-      (u.class && u.class.toLowerCase().includes(s)) ||
-      (u.studentId && u.studentId.toLowerCase().includes(s)) ||
-      (u.name && u.name.toLowerCase().includes(s))
+      <TableHead>
+        <TableRow>
+          <TableCell padding="checkbox">
+            <Checkbox
+              color="primary"
+              indeterminate={numSelected > 0 && numSelected < rowCount}
+              checked={rowCount > 0 && numSelected === rowCount}
+              onChange={onSelectAllClick}
+              inputProps={{ "aria-label": "select all users" }}
+            />
+          </TableCell>
+          {headCells.map((hc) => (
+            <TableCell
+              key={String(hc.id)}
+              align={hc.numeric ? "right" : "left"}
+              sortDirection={orderBy === hc.id ? order : false}
+            >
+              <TableSortLabel
+                active={orderBy === hc.id}
+                direction={orderBy === hc.id ? order : "asc"}
+                onClick={createSortHandler(hc.id)}
+              >
+                {hc.label}
+                {orderBy === hc.id ? (
+                  <Box component="span" sx={visuallyHidden}>
+                    {order === "desc"
+                      ? "sorted descending"
+                      : "sorted ascending"}
+                  </Box>
+                ) : null}
+              </TableSortLabel>
+            </TableCell>
+          ))}
+          <TableCell>詳細</TableCell>
+        </TableRow>
+      </TableHead>
     );
-  });
+  }
+
+  function EnhancedToolbar({ numSelected }: { numSelected: number }) {
+    return (
+      <Toolbar
+        sx={{
+          pl: { sm: 2 },
+          pr: { xs: 1, sm: 1 },
+        }}
+      >
+        {numSelected > 0 ? (
+          <Typography
+            sx={{ flex: "1 1 100%" }}
+            color="inherit"
+            variant="subtitle1"
+            component="div"
+          >
+            {numSelected} selected
+          </Typography>
+        ) : (
+          <Typography
+            sx={{ flex: "1 1 100%" }}
+            variant="h6"
+            id="tableTitle"
+            component="div"
+          >
+            ユーザー一覧
+          </Typography>
+        )}
+      </Toolbar>
+    );
+  }
 
   if (authLoading) return <div>Loading...</div>;
   if (!user) {
@@ -361,6 +605,25 @@ function TeacherDashboard() {
             ）{selectedUser.class ? ` / クラス: ${selectedUser.class}` : ""}
           </h2>
           <div>メール: {selectedUser.email}</div>
+
+          {/* --- ここから：指定問題列テーブルを表示 --- */}
+          <div style={{ marginTop: 16, marginBottom: 24 }}>
+            <h3>指定問題別記録</h3>
+            <ProblemColumnsTable
+              user={selectedUser}
+              // 左から表示したい問題ラベル（problemMapで変換済みのラベルに合わせる）
+              targets={[
+                "133 (2)",
+                "基本例題16 (1)",
+                "基本例題16 (2)",
+                "基本例題17 (1)",
+                "基本例題17 (2)",
+                "136 (1)",
+              ]}
+            />
+          </div>
+          {/* --- ここまで --- */}
+
           <div style={{ marginTop: 24 }}>
             <h3>learningLog</h3>
             <LearningLogTable data={selectedUser.learningLog} />
@@ -377,36 +640,199 @@ function TeacherDashboard() {
           </div>
         </div>
       ) : (
-        <table border={1} cellPadding={8}>
-          <thead>
-            <tr>
-              <th>クラス</th>
-              <th>学籍番号</th>
-              <th>名前</th>
-              <th>メールアドレス</th>
-              <th>学習記録件数</th>
-              <th>問題記録件数</th>
-              <th>詳細</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filteredUsers.map((user) => (
-              <tr key={user.uid}>
-                <td>{user.class}</td>
-                <td>{user.studentId}</td>
-                <td>{user.name}</td>
-                <td>{user.email}</td>
-                <td>{user.learningLog.length}</td>
-                <td>{user.problemRecords.length}</td>
-                <td>
-                  <button onClick={() => setSelectedUser(user)}>表示</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        /* MUI ソート・ページネーション付きテーブル */
+        <Box sx={{ width: "100%" }}>
+          <Paper sx={{ width: "100%", mb: 2 }}>
+            <EnhancedToolbar numSelected={selectedIds.length} />
+            <TableContainer>
+              <Table
+                sx={{ minWidth: 750 }}
+                aria-labelledby="tableTitle"
+                size={dense ? "small" : "medium"}
+              >
+                <EnhancedTableHead
+                  numSelected={selectedIds.length}
+                  onSelectAllClick={handleSelectAllClick}
+                  order={order}
+                  orderBy={orderBy}
+                  onRequestSort={handleRequestSort}
+                  rowCount={rows.length}
+                />
+                <TableBody>
+                  {visibleRows.map((row, index) => {
+                    const isItemSelected = selectedIds.indexOf(row.uid) !== -1;
+                    const labelId = `enhanced-table-checkbox-${index}`;
+                    return (
+                      <TableRow
+                        hover
+                        onClick={(event) => handleClick(event, row.uid)}
+                        role="checkbox"
+                        aria-checked={isItemSelected}
+                        tabIndex={-1}
+                        key={row.uid}
+                        selected={isItemSelected}
+                        sx={{ cursor: "pointer" }}
+                      >
+                        <TableCell padding="checkbox">
+                          <Checkbox
+                            color="primary"
+                            checked={isItemSelected}
+                            inputProps={{
+                              "aria-labelledby": labelId,
+                            }}
+                          />
+                        </TableCell>
+                        <TableCell
+                          component="th"
+                          id={labelId}
+                          scope="row"
+                          padding="none"
+                        >
+                          {row.class || ""}
+                        </TableCell>
+                        <TableCell>{row.studentId || ""}</TableCell>
+                        <TableCell>{row.name || ""}</TableCell>
+                        <TableCell>{row.email}</TableCell>
+                        <TableCell align="right">{row.learningCount}</TableCell>
+                        <TableCell align="right">{row.problemCount}</TableCell>
+                        <TableCell>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const u =
+                                users.find((uu) => uu.uid === row.uid) || null;
+                              setSelectedUser(u);
+                            }}
+                          >
+                            表示
+                          </button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                  {emptyRows > 0 && (
+                    <TableRow style={{ height: (dense ? 33 : 53) * emptyRows }}>
+                      <TableCell colSpan={8} />
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </TableContainer>
+            <TablePagination
+              rowsPerPageOptions={[5, 10, 25]}
+              component="div"
+              count={rows.length}
+              rowsPerPage={rowsPerPage}
+              page={page}
+              onPageChange={handleChangePage}
+              onRowsPerPageChange={handleChangeRowsPerPage}
+            />
+          </Paper>
+          <FormControlLabel
+            control={<Switch checked={dense} onChange={handleChangeDense} />}
+            label="Dense padding"
+          />
+        </Box>
       )}
     </div>
+  );
+}
+
+// 指定問題を列にして該当記録を表示するテーブルコンポーネント
+function ProblemColumnsTable({
+  user,
+  targets,
+}: {
+  user: UserData;
+  targets: string[];
+}) {
+  // helper: LearningLog の timestamp をフォーマット
+  const fmtTime = (t: any) => {
+    if (!t) return "";
+    if (t.seconds)
+      return new Date(t.seconds * 1000)
+        .toISOString()
+        .replace("T", " ")
+        .slice(0, 19);
+    return String(t);
+  };
+
+  // 各ターゲットごとの learningLog を配列化
+  const logsByTarget: any[][] = targets.map((target) =>
+    (user.learningLog || []).filter((l) => String(l.problemId) === target)
+  );
+
+  // 各ターゲットの最大ログ数（scs を並べる行数決定）
+  const maxLogs = logsByTarget.reduce((m, arr) => Math.max(m, arr.length), 0);
+
+  return (
+    <table
+      border={1}
+      cellPadding={6}
+      style={{ width: "100%", borderCollapse: "collapse" }}
+    >
+      <thead>
+        <tr>
+          {targets.map((t) => (
+            <th key={t}>{t}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {/* 1行目: 既存の詳細（learningLog の各レコード概要 と problemRecords の概要） */}
+        <tr>
+          {targets.map((target, colIdx) => {
+            const logs = logsByTarget[colIdx] || [];
+
+            const recIndex =
+              user.problemRecordsDocNames?.findIndex(
+                (d) => String(d) === target
+              ) ?? -1;
+            const rec = recIndex >= 0 ? user.problemRecords?.[recIndex] : null;
+
+            if ((logs?.length ?? 0) === 0 && !rec) return <td key={target} />;
+
+            return (
+              <td
+                key={target}
+                style={{ verticalAlign: "top", whiteSpace: "pre-wrap" }}
+              >
+                {/* learningLog の各レコードの要約（先頭の 1 件のみ表示） */}
+                {logs &&
+                  logs.slice(0, 1).map((l: any, i: number) => (
+                    <div key={i} style={{ marginBottom: 6 }}>
+                      <div>priority: {l.probremPriority ?? ""}</div>
+                      <div>scs: {l.scs ?? ""}</div>
+                      <div>time: {fmtTime(l.timestamp)}</div>
+                    </div>
+                  ))}
+
+                {/* problemRecords の要約 */}
+                {rec && (
+                  <div style={{ marginTop: logs?.length ? 6 : 0 }}>
+                    <strong>problemRecords:</strong>
+                    <div>attempts: {rec.attempts ?? ""}</div>
+                    <div>priority: {rec.probremPriority ?? ""}</div>
+                  </div>
+                )}
+              </td>
+            );
+          })}
+        </tr>
+
+        {/* 2行目以降：各ログの scs を行ごとに並べる */}
+        {maxLogs > 0 &&
+          Array.from({ length: maxLogs }).map((_, rowIdx) => (
+            <tr key={`scs-row-${rowIdx}`}>
+              {targets.map((target, colIdx) => {
+                const logs = logsByTarget[colIdx] || [];
+                const cellScs = logs[rowIdx]?.scs ?? "";
+                return <td key={`${target}-scs-${rowIdx}`}>{cellScs}</td>;
+              })}
+            </tr>
+          ))}
+      </tbody>
+    </table>
   );
 }
 

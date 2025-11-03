@@ -12,6 +12,7 @@ import {
   doc,
   getDoc,
   getFirestore,
+  setDoc,
 } from "firebase/firestore";
 
 interface UserData {
@@ -37,9 +38,15 @@ export default function TeacherDashboard() {
 
   useEffect(() => {
     const auth = getAuth();
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       setAuthLoading(false);
+
+      // email自動登録処理
+      if (currentUser) {
+        const userRef = doc(db, "users", currentUser.uid);
+        await setDoc(userRef, { email: currentUser.email }, { merge: true });
+      }
     });
     return () => unsubscribe();
   }, []);
@@ -98,6 +105,7 @@ export default function TeacherDashboard() {
   // 検索フィルタ（部分一致: クラス・学籍番号・名前）
   const filteredUsers = users.filter((u) => {
     const s = search.trim().toLowerCase();
+    if (!s) return true; // ← 検索文字列が空なら全員表示
     return (
       (u.class && u.class.toLowerCase().includes(s)) ||
       (u.studentId && u.studentId.toLowerCase().includes(s)) ||
