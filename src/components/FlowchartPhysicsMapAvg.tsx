@@ -29,6 +29,7 @@ interface Props {
   };
   onUnitClick?: (unitId: string) => void;
   onProblemClick?: (problemId: string) => void;
+  highlightedUnitId?: string;
 }
 
 export default function FlowchartPhysicsMapAvg({
@@ -38,6 +39,7 @@ export default function FlowchartPhysicsMapAvg({
   problemStats,
   onUnitClick,
   onProblemClick,
+  highlightedUnitId,
 }: Props) {
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
   const maxPosY =
@@ -133,7 +135,9 @@ export default function FlowchartPhysicsMapAvg({
       {units.map((unit) => {
         const unitPriority = unitPriorityMap[unit.id];
         let nodeClass = styles["flowchart-physics-node"];
-        if (unitStars[unit.id] === maxStars && maxStars > 0) {
+        if (highlightedUnitId && unit.id === highlightedUnitId) {
+          nodeClass += " " + styles["node-highlighted"]; // ★青色用クラスを追加
+        } else if (unitStars[unit.id] === maxStars && maxStars > 0) {
           nodeClass += " " + styles["node-top-priority"];
         }
         let priorityBadge = null;

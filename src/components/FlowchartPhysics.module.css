@@ -43,6 +43,13 @@
   box-shadow: 0 0 10px 2px #e5393555;
 }
 
+.node-highlighted {
+  background-color: #e3f2fd !important;
+  border-color: #2196f3 !important;
+  box-shadow: 0 0 0 4px #bbdefb !important;
+  z-index: 20;
+}
+
 .priority-badge {
   color: #e53935;
   font-size: 1.3em;

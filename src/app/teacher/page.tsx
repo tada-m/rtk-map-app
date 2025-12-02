@@ -38,6 +38,7 @@ import Checkbox from "@mui/material/Checkbox";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import Switch from "@mui/material/Switch";
 import { visuallyHidden } from "@mui/utils";
+import CloseIcon from "@mui/icons-material/Close";
 
 export default function TeacherPage() {
   const [authed, setAuthed] = useState(false);
@@ -99,6 +100,7 @@ function TeacherDashboard() {
   const [selectedUser, setSelectedUser] = useState<UserData | null>(null);
   const [user, setUser] = useState<any>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [logAnalysisUser, setLogAnalysisUser] = useState<UserData | null>(null); // 追加
 
   // 問題・ユニットのID→表示名マップ
   const [problemIdMap, setProblemIdMap] = useState<{ [id: string]: string }>(
@@ -592,6 +594,14 @@ function TeacherDashboard() {
       </div>
       {loading ? (
         <div>読み込み中...</div>
+      ) : logAnalysisUser ? (
+        <LogAnalysisPanel
+          user={logAnalysisUser}
+          units={units}
+          problems={problems}
+          onBack={() => setLogAnalysisUser(null)}
+          problemIdMap={problemIdMap} // 追加
+        />
       ) : selectedUser ? (
         <div style={{ marginBottom: 24 }}>
           <button
@@ -606,12 +616,27 @@ function TeacherDashboard() {
           </h2>
           <div>メール: {selectedUser.email}</div>
 
+          {/* ▼ログ分析画面に移動ボタン追加 */}
+          <button
+            style={{
+              margin: "16px 0",
+              background: "#eee",
+              padding: "8px 16px",
+              border: "1px solid #ccc",
+              borderRadius: 4,
+              cursor: "pointer",
+            }}
+            onClick={() => setLogAnalysisUser(selectedUser)}
+          >
+            ログ分析画面に移動
+          </button>
+          {/* ▲ここまで追加 */}
+
           {/* --- ここから：指定問題列テーブルを表示 --- */}
           <div style={{ marginTop: 16, marginBottom: 24 }}>
             <h3>指定問題別記録</h3>
             <ProblemColumnsTable
               user={selectedUser}
-              // 左から表示したい問題ラベル（problemMapで変換済みのラベルに合わせる）
               targets={[
                 "133 (2)",
                 "基本例題16 (1)",
@@ -640,21 +665,21 @@ function TeacherDashboard() {
           </div>
         </div>
       ) : (
-        /* MUI ソート・ページネーション付きテーブル */
+        // --- ここから生徒一覧テーブル ---
         <Box sx={{ width: "100%" }}>
           <Paper sx={{ width: "100%", mb: 2 }}>
             <EnhancedToolbar numSelected={selectedIds.length} />
             <TableContainer>
               <Table
                 sx={{ minWidth: 750 }}
-                aria-labelledby="tableTitle"
                 size={dense ? "small" : "medium"}
+                aria-label="ユーザー一覧"
               >
                 <EnhancedTableHead
                   numSelected={selectedIds.length}
-                  onSelectAllClick={handleSelectAllClick}
                   order={order}
                   orderBy={orderBy}
+                  onSelectAllClick={handleSelectAllClick}
                   onRequestSort={handleRequestSort}
                   rowCount={rows.length}
                 />
@@ -682,16 +707,9 @@ function TeacherDashboard() {
                             }}
                           />
                         </TableCell>
-                        <TableCell
-                          component="th"
-                          id={labelId}
-                          scope="row"
-                          padding="none"
-                        >
-                          {row.class || ""}
-                        </TableCell>
-                        <TableCell>{row.studentId || ""}</TableCell>
-                        <TableCell>{row.name || ""}</TableCell>
+                        <TableCell>{row.class}</TableCell>
+                        <TableCell>{row.studentId}</TableCell>
+                        <TableCell>{row.name}</TableCell>
                         <TableCell>{row.email}</TableCell>
                         <TableCell align="right">{row.learningCount}</TableCell>
                         <TableCell align="right">{row.problemCount}</TableCell>
@@ -699,9 +717,16 @@ function TeacherDashboard() {
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              const u =
-                                users.find((uu) => uu.uid === row.uid) || null;
-                              setSelectedUser(u);
+                              const u = users.find((u) => u.uid === row.uid);
+                              if (u) setSelectedUser(u);
+                            }}
+                            style={{
+                              padding: "4px 12px",
+                              fontSize: 14,
+                              borderRadius: 4,
+                              border: "1px solid #ccc",
+                              background: "#f5f5f5",
+                              cursor: "pointer",
                             }}
                           >
                             表示
@@ -719,7 +744,7 @@ function TeacherDashboard() {
               </Table>
             </TableContainer>
             <TablePagination
-              rowsPerPageOptions={[5, 10, 25]}
+              rowsPerPageOptions={[10, 25, 50]}
               component="div"
               count={rows.length}
               rowsPerPage={rowsPerPage}
@@ -730,10 +755,721 @@ function TeacherDashboard() {
           </Paper>
           <FormControlLabel
             control={<Switch checked={dense} onChange={handleChangeDense} />}
-            label="Dense padding"
+            label="行を詰めて表示"
           />
         </Box>
+        // --- ここまで生徒一覧テーブル ---
       )}
+      <Box sx={{ width: "100%" }}>{/* ...省略... */}</Box>
+    </div>
+  );
+}
+
+// ...existing imports...
+
+// --- ログ分析画面パネル ---
+function LogAnalysisPanel({
+  user,
+  units,
+  problems,
+  onBack,
+  problemIdMap,
+}: {
+  user: UserData;
+  units: Unit[];
+  problems: Problem[];
+  onBack: () => void;
+  problemIdMap: { [id: string]: string };
+}) {
+  const [selectedLogIdx, setSelectedLogIdx] = useState<number | null>(null);
+  const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
+
+  // LearningLogをtimestamp昇順で並べる
+  const sortedLearningLog = React.useMemo(() => {
+    return [...(user.learningLog || [])].sort(
+      (a, b) =>
+        ((a.timestamp?.seconds ?? 0) as number) -
+        ((b.timestamp?.seconds ?? 0) as number)
+    );
+  }, [user.learningLog]);
+
+  // 表示名→Firestore IDの逆引きマップ
+  const displayToIdMap = React.useMemo(() => {
+    const map: { [display: string]: string } = {};
+    Object.entries(problemIdMap).forEach(([id, display]) => {
+      map[display] = id;
+    });
+    return map;
+  }, [problemIdMap]);
+
+  const selectedProblemId = React.useMemo(() => {
+    if (selectedLogIdx == null) return null;
+    // Firestore IDでなければ変換
+    let pid = sortedLearningLog[selectedLogIdx]?.problemId;
+    if (!problems.find((p) => p.id === pid) && displayToIdMap[pid]) {
+      pid = displayToIdMap[pid];
+    }
+    return pid;
+  }, [selectedLogIdx, sortedLearningLog, problems, displayToIdMap]);
+
+  const highlightedUnitId = React.useMemo(() => {
+    if (!selectedProblemId) return null;
+    const prob = problems.find((p) => p.id === selectedProblemId);
+    return prob?.UnitID ?? null;
+  }, [selectedProblemId, problems]);
+
+  // --- シミュレーション関数 ---
+  function simulateRecordsAndUnitPriorities(logs: any[], upToIdx: number) {
+    // 初期化
+    const records: {
+      [problemId: string]: {
+        attempts: number;
+        probremPriority: number;
+        history: any[];
+      };
+    } = {};
+    problems.forEach((p) => {
+      records[p.id] = { attempts: 0, probremPriority: 0, history: [] };
+    });
+
+    // ユニット優先度
+    const unitPriorityMap: { [unitId: string]: number } = {};
+
+    // ログを順に適用
+    for (let i = 0; i <= upToIdx; i++) {
+      const log = logs[i];
+      // Firestore IDでなければ変換
+      let problemId = log.problemId;
+      if (
+        !problems.find((p) => p.id === problemId) &&
+        displayToIdMap[problemId]
+      ) {
+        problemId = displayToIdMap[problemId];
+      }
+      const scs = log.scs;
+      const scsReason = log.scsReason;
+
+      const currentProblem = problems.find((p) => p.id === problemId);
+      if (!currentProblem) continue;
+      const currentUnit = units.find((u) => u.id === currentProblem.UnitID);
+      if (!currentUnit) continue;
+
+      // レコード初期化
+      if (!records[problemId]) {
+        records[problemId] = { attempts: 0, probremPriority: 0, history: [] };
+      }
+      records[problemId].attempts += 1;
+      let newPriority = records[problemId].probremPriority;
+
+      // "正解（完璧）"
+      if (scs === "正解（完璧）") {
+        newPriority = 0;
+        records[problemId].history.push({
+          scs,
+          scsReason,
+          timestamp: log.timestamp,
+        });
+      }
+      // "たまたま解けたが微妙"
+      else if (scsReason === "たまたま解けたが微妙") {
+        newPriority = Math.min(newPriority + 1, 4);
+        records[problemId].history.push({
+          scs,
+          scsReason,
+          timestamp: log.timestamp,
+        });
+        for (const p of problems) {
+          if (p.UnitID === currentUnit.id && p.id !== problemId) {
+            const record = records[p.id];
+            if (
+              !record ||
+              (record.attempts === 0 &&
+                (!record.history || record.history.length === 0))
+            ) {
+              records[p.id] = { attempts: 0, history: [], probremPriority: 1 };
+              continue;
+            }
+            const lastScs =
+              record.history.length > 0
+                ? record.history[record.history.length - 1].scs
+                : undefined;
+            if (lastScs !== "正解（完璧）") {
+              record.probremPriority = Math.min(record.probremPriority + 1, 4);
+            }
+          }
+        }
+      }
+      // "時間がかかってしまった"
+      else if (scsReason === "時間がかかってしまった") {
+        newPriority = Math.min(newPriority + 1, 4);
+        records[problemId].history.push({
+          scs,
+          scsReason,
+          timestamp: log.timestamp,
+        });
+      }
+      // "計算ミスなどの惜しい間違い方をした"
+      else if (scsReason === "計算ミスなどの惜しい間違い方をした") {
+        newPriority = Math.min(newPriority + 1, 4);
+        records[problemId].history.push({
+          scs,
+          scsReason,
+          timestamp: log.timestamp,
+        });
+      }
+      // "理解したので次は解けそう"
+      else if (scsReason === "理解したので次は解けそう") {
+        newPriority = Math.min(newPriority + 2, 4);
+        // 関連unit
+        const relatedUnitIds = [currentUnit.id];
+        if (currentUnit.DependsOn) {
+          relatedUnitIds.push(
+            ...String(currentUnit.DependsOn)
+              .split(",")
+              .map((id) => id.trim())
+          );
+        }
+        if (currentProblem.DependsOn) {
+          relatedUnitIds.push(
+            ...String(currentProblem.DependsOn)
+              .split(",")
+              .map((id) => id.trim())
+          );
+        }
+        const uniqueRelatedUnitIds = Array.from(new Set(relatedUnitIds));
+        for (const relatedUnitId of uniqueRelatedUnitIds) {
+          for (const p of problems) {
+            if (p.UnitID === relatedUnitId && p.id !== problemId) {
+              const record = records[p.id];
+              const lastScs =
+                record && record.history.length > 0
+                  ? record.history[record.history.length - 1].scs
+                  : undefined;
+              if (
+                !record ||
+                (record.attempts === 0 &&
+                  (!record.history || record.history.length === 0))
+              ) {
+                const prevPriority =
+                  record && typeof record.probremPriority === "number"
+                    ? record.probremPriority
+                    : 0;
+                records[p.id] = {
+                  attempts: 0,
+                  history: [],
+                  probremPriority: Math.min((prevPriority || 0) + 1, 4),
+                };
+              } else if (lastScs !== "正解（完璧）") {
+                record.probremPriority = Math.min(
+                  (record.probremPriority || 0) + 1,
+                  4
+                );
+              }
+            }
+          }
+        }
+        records[problemId].history.push({
+          scs,
+          scsReason,
+          timestamp: log.timestamp,
+        });
+      }
+      // "不正解（まだまだ）"
+      else if (scs === "不正解（まだまだ）") {
+        newPriority = Math.min(newPriority + 2, 4);
+        const relatedUnitIds = [currentUnit.id];
+        if (currentUnit.DependsOn) {
+          relatedUnitIds.push(
+            ...String(currentUnit.DependsOn)
+              .split(",")
+              .map((id) => id.trim())
+          );
+        }
+        if (currentProblem.DependsOn) {
+          relatedUnitIds.push(
+            ...String(currentProblem.DependsOn)
+              .split(",")
+              .map((id) => id.trim())
+          );
+        }
+        const uniqueRelatedUnitIds = Array.from(new Set(relatedUnitIds));
+        for (const relatedUnitId of uniqueRelatedUnitIds) {
+          for (const p of problems) {
+            if (p.UnitID === relatedUnitId && p.id !== problemId) {
+              const record = records[p.id];
+              const lastScs =
+                record && record.history.length > 0
+                  ? record.history[record.history.length - 1].scs
+                  : undefined;
+              const addValue = relatedUnitId === currentUnit.id ? 1 : 2;
+              if (
+                !record ||
+                (record.attempts === 0 &&
+                  (!record.history || record.history.length === 0))
+              ) {
+                const prevPriority =
+                  record && typeof record.probremPriority === "number"
+                    ? record.probremPriority
+                    : 0;
+                records[p.id] = {
+                  attempts: 0,
+                  history: [],
+                  probremPriority: Math.min((prevPriority || 0) + addValue, 4),
+                };
+              } else if (lastScs !== "正解（完璧）") {
+                record.probremPriority = Math.min(
+                  (record.probremPriority || 0) + 2,
+                  4
+                );
+              }
+            }
+          }
+        }
+        records[problemId].history.push({
+          scs,
+          scsReason,
+          timestamp: log.timestamp,
+        });
+        records[problemId].probremPriority = newPriority;
+      } else {
+        records[problemId].history.push({
+          scs,
+          scsReason,
+          timestamp: log.timestamp,
+        });
+      }
+      records[problemId].probremPriority = newPriority;
+    }
+
+    // ユニットごとのpriority計算
+    units.forEach((unit) => {
+      const problemsInUnit = problems
+        .filter((p) => p.UnitID === unit.id)
+        .map((p) => p.id);
+      let sum = 0;
+      let count = 0;
+      problemsInUnit.forEach((pid) => {
+        if (
+          records[pid] &&
+          (records[pid].probremPriority > 0 || (records[pid].attempts || 0) > 0)
+        ) {
+          sum += records[pid].probremPriority;
+          count++;
+        }
+      });
+      if (count > 0) {
+        unitPriorityMap[unit.id] = Math.min(sum / count, 4);
+      } else {
+        unitPriorityMap[unit.id] = 0;
+      }
+    });
+
+    // 問題ごとのpriority/attempts
+    const problemStats: {
+      [problemId: string]: { avgPriority: number; avgAttempts: number };
+    } = {};
+    problems.forEach((p) => {
+      problemStats[p.id] = {
+        avgPriority: records[p.id]?.probremPriority ?? 0,
+        avgAttempts: records[p.id]?.attempts ?? 0,
+      };
+    });
+
+    return { unitPriorityMap, problemStats };
+  }
+
+  // snapshot: 選択中のログまでシミュレーション
+  const snapshot = React.useMemo(() => {
+    if (selectedLogIdx == null) return null;
+    return simulateRecordsAndUnitPriorities(sortedLearningLog, selectedLogIdx);
+  }, [selectedLogIdx, sortedLearningLog, problems, units]);
+
+  // ★unitPriorityが0より大きいunitの問題を解いた回数をカウント
+  const countSolvedInHighPriorityUnits = React.useMemo(() => {
+    if (selectedLogIdx == null) return 0;
+    // 初期化
+    const records: {
+      [problemId: string]: {
+        attempts: number;
+        probremPriority: number;
+        history: any[];
+      };
+    } = {};
+    problems.forEach((p) => {
+      records[p.id] = { attempts: 0, probremPriority: 0, history: [] };
+    });
+    const unitPriorityMap: { [unitId: string]: number } = {};
+    let count = 0;
+
+    for (let i = 0; i <= selectedLogIdx; i++) {
+      let log = sortedLearningLog[i];
+      let problemId = log.problemId;
+      if (
+        !problems.find((p) => p.id === problemId) &&
+        displayToIdMap[problemId]
+      ) {
+        problemId = displayToIdMap[problemId];
+      }
+      const currentProblem = problems.find((p) => p.id === problemId);
+      if (!currentProblem) continue;
+      const currentUnit = units.find((u) => u.id === currentProblem.UnitID);
+      if (!currentUnit) continue;
+
+      // ★priority計算前に「今解くunitのpriorityが0より大きい」ならカウント
+      if (unitPriorityMap[currentUnit.id] > 0) {
+        count++;
+      }
+
+      // ↓simulateRecordsAndUnitPrioritiesと同じpriority計算ロジック
+      records[problemId].attempts += 1;
+      let newPriority = records[problemId].probremPriority;
+      const scs = log.scs;
+      const scsReason = log.scsReason;
+
+      if (scs === "正解（完璧）") {
+        newPriority = 0;
+        records[problemId].history.push({
+          scs,
+          scsReason,
+          timestamp: log.timestamp,
+        });
+      } else if (scsReason === "たまたま解けたが微妙") {
+        newPriority = Math.min(newPriority + 1, 4);
+        records[problemId].history.push({
+          scs,
+          scsReason,
+          timestamp: log.timestamp,
+        });
+        for (const p of problems) {
+          if (p.UnitID === currentUnit.id && p.id !== problemId) {
+            const record = records[p.id];
+            if (
+              !record ||
+              (record.attempts === 0 &&
+                (!record.history || record.history.length === 0))
+            ) {
+              records[p.id] = { attempts: 0, history: [], probremPriority: 1 };
+              continue;
+            }
+            const lastScs =
+              record.history.length > 0
+                ? record.history[record.history.length - 1].scs
+                : undefined;
+            if (lastScs !== "正解（完璧）") {
+              record.probremPriority = Math.min(record.probremPriority + 1, 4);
+            }
+          }
+        }
+      } else if (scsReason === "時間がかかってしまった") {
+        newPriority = Math.min(newPriority + 1, 4);
+        records[problemId].history.push({
+          scs,
+          scsReason,
+          timestamp: log.timestamp,
+        });
+      } else if (scsReason === "計算ミスなどの惜しい間違い方をした") {
+        newPriority = Math.min(newPriority + 1, 4);
+        records[problemId].history.push({
+          scs,
+          scsReason,
+          timestamp: log.timestamp,
+        });
+      } else if (scsReason === "理解したので次は解けそう") {
+        newPriority = Math.min(newPriority + 2, 4);
+        const relatedUnitIds = [currentUnit.id];
+        if (currentUnit.DependsOn) {
+          relatedUnitIds.push(
+            ...String(currentUnit.DependsOn)
+              .split(",")
+              .map((id) => id.trim())
+          );
+        }
+        if (currentProblem.DependsOn) {
+          relatedUnitIds.push(
+            ...String(currentProblem.DependsOn)
+              .split(",")
+              .map((id) => id.trim())
+          );
+        }
+        const uniqueRelatedUnitIds = Array.from(new Set(relatedUnitIds));
+        for (const relatedUnitId of uniqueRelatedUnitIds) {
+          for (const p of problems) {
+            if (p.UnitID === relatedUnitId && p.id !== problemId) {
+              const record = records[p.id];
+              const lastScs =
+                record && record.history.length > 0
+                  ? record.history[record.history.length - 1].scs
+                  : undefined;
+              if (
+                !record ||
+                (record.attempts === 0 &&
+                  (!record.history || record.history.length === 0))
+              ) {
+                const prevPriority =
+                  record && typeof record.probremPriority === "number"
+                    ? record.probremPriority
+                    : 0;
+                records[p.id] = {
+                  attempts: 0,
+                  history: [],
+                  probremPriority: Math.min((prevPriority || 0) + 1, 4),
+                };
+              } else if (lastScs !== "正解（完璧）") {
+                record.probremPriority = Math.min(
+                  (record.probremPriority || 0) + 1,
+                  4
+                );
+              }
+            }
+          }
+        }
+        records[problemId].history.push({
+          scs,
+          scsReason,
+          timestamp: log.timestamp,
+        });
+      } else if (scs === "不正解（まだまだ）") {
+        newPriority = Math.min(newPriority + 2, 4);
+        const relatedUnitIds = [currentUnit.id];
+        if (currentUnit.DependsOn) {
+          relatedUnitIds.push(
+            ...String(currentUnit.DependsOn)
+              .split(",")
+              .map((id) => id.trim())
+          );
+        }
+        if (currentProblem.DependsOn) {
+          relatedUnitIds.push(
+            ...String(currentProblem.DependsOn)
+              .split(",")
+              .map((id) => id.trim())
+          );
+        }
+        const uniqueRelatedUnitIds = Array.from(new Set(relatedUnitIds));
+        for (const relatedUnitId of uniqueRelatedUnitIds) {
+          for (const p of problems) {
+            if (p.UnitID === relatedUnitId && p.id !== problemId) {
+              const record = records[p.id];
+              const lastScs =
+                record && record.history.length > 0
+                  ? record.history[record.history.length - 1].scs
+                  : undefined;
+              const addValue = relatedUnitId === currentUnit.id ? 1 : 2;
+              if (
+                !record ||
+                (record.attempts === 0 &&
+                  (!record.history || record.history.length === 0))
+              ) {
+                const prevPriority =
+                  record && typeof record.probremPriority === "number"
+                    ? record.probremPriority
+                    : 0;
+                records[p.id] = {
+                  attempts: 0,
+                  history: [],
+                  probremPriority: Math.min((prevPriority || 0) + addValue, 4),
+                };
+              } else if (lastScs !== "正解（完璧）") {
+                record.probremPriority = Math.min(
+                  (record.probremPriority || 0) + 2,
+                  4
+                );
+              }
+            }
+          }
+        }
+        records[problemId].history.push({
+          scs,
+          scsReason,
+          timestamp: log.timestamp,
+        });
+        records[problemId].probremPriority = newPriority;
+      } else {
+        records[problemId].history.push({
+          scs,
+          scsReason,
+          timestamp: log.timestamp,
+        });
+      }
+      records[problemId].probremPriority = newPriority;
+
+      // unitごとのpriority計算
+      units.forEach((unit) => {
+        const problemsInUnit = problems
+          .filter((p) => p.UnitID === unit.id)
+          .map((p) => p.id);
+        let sum = 0;
+        let cnt = 0;
+        problemsInUnit.forEach((pid) => {
+          if (
+            records[pid] &&
+            (records[pid].probremPriority > 0 ||
+              (records[pid].attempts || 0) > 0)
+          ) {
+            sum += records[pid].probremPriority;
+            cnt++;
+          }
+        });
+        if (cnt > 0) {
+          unitPriorityMap[unit.id] = Math.min(sum / cnt, 4);
+        } else {
+          unitPriorityMap[unit.id] = 0;
+        }
+      });
+    }
+    return count;
+  }, [selectedLogIdx, sortedLearningLog, problems, units, displayToIdMap]);
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        width: "100vw",
+        height: "100vh",
+        background: "#fff",
+        position: "fixed",
+        left: 0,
+        top: 0,
+        zIndex: 1000,
+      }}
+    >
+      {/* 左カラム: フローチャート */}
+      <div style={{ flex: 1, minWidth: 0, padding: 32, overflow: "auto" }}>
+        <h2>ログ分析画面</h2>
+        <div style={{ marginBottom: 12 }}>
+          {user.name}（{user.studentId}） / クラス: {user.class}
+          <br />
+          メール: {user.email}
+        </div>
+        <div style={{ marginBottom: 24 }}>
+          {snapshot ? (
+            <>
+              <FlowchartPhysicsMapAvg
+                units={units}
+                problems={problems}
+                unitPriorityMap={snapshot.unitPriorityMap}
+                problemStats={snapshot.problemStats}
+                onUnitClick={setSelectedUnitId}
+                highlightedUnitId={highlightedUnitId ?? undefined}
+              />
+              {selectedUnitId && (
+                <DetailPanelPhysicsAvg
+                  unitName={
+                    units.find((u) => u.id === selectedUnitId)?.UnitName || ""
+                  }
+                  problems={problems
+                    .filter((p) => p.UnitID === selectedUnitId)
+                    .map((p) => ({
+                      problemNumber:
+                        p.ProblemNumber !== undefined &&
+                        p.ProblemNumber !== null
+                          ? String(p.ProblemNumber)
+                          : "",
+                      avgPriority:
+                        snapshot.problemStats[p.id]?.avgPriority ?? 0,
+                      avgAttempts:
+                        snapshot.problemStats[p.id]?.avgAttempts ?? 0,
+                      imagePath: p.imagePath ?? "",
+                      dependsOn: p.DependsOn ?? "",
+                    }))}
+                  units={units}
+                  onClose={() => setSelectedUnitId(null)}
+                  onUnitNodeClick={setSelectedUnitId}
+                />
+              )}
+            </>
+          ) : (
+            <div style={{ color: "#888" }}>
+              右のログをクリックすると、その時点の状態を再現します
+            </div>
+          )}
+        </div>
+      </div>
+      {/* 右カラム: LearningLogテーブル */}
+      <div
+        style={{
+          flex: 1,
+          minWidth: 0,
+          background: "#fafbfc",
+          borderLeft: "1px solid #ddd",
+          padding: 24,
+          position: "relative",
+          overflow: "auto",
+        }}
+      >
+        <button
+          onClick={onBack}
+          style={{
+            position: "absolute",
+            top: 16,
+            right: 16,
+            background: "#fff",
+            border: "1px solid #ccc",
+            borderRadius: "50%",
+            width: 36,
+            height: 36,
+            cursor: "pointer",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 10,
+          }}
+          title="閉じる"
+        >
+          <CloseIcon />
+        </button>
+        <h3 style={{ marginTop: 0 }}>LearningLog（クリックで再現）</h3>
+        <table
+          border={1}
+          cellPadding={6}
+          style={{ width: "100%", background: "#fff" }}
+        >
+          <thead>
+            <tr>
+              <th>problemId</th>
+              <th>probremPriority</th>
+              <th>scs</th>
+              <th>scsReason</th>
+              <th>timestamp</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sortedLearningLog.map((row, i) => (
+              <tr
+                key={i}
+                style={{
+                  background: selectedLogIdx === i ? "#ffe" : undefined,
+                  cursor: "pointer",
+                }}
+                onClick={() => setSelectedLogIdx(i)}
+              >
+                <td>{row.problemId || ""}</td>
+                <td>{row.probremPriority ?? ""}</td>
+                <td>{row.scs || ""}</td>
+                <td>{row.scsReason || ""}</td>
+                <td>
+                  {row.timestamp
+                    ? row.timestamp.seconds
+                      ? new Date(row.timestamp.seconds * 1000)
+                          .toISOString()
+                          .replace("T", " ")
+                          .slice(0, 19)
+                      : String(row.timestamp)
+                    : ""}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div style={{ color: "#888", fontSize: 13, marginTop: 8 }}>
+          ※クリックした行の時点でのフローチャート状態を左に再現します（データは変更されません）
+        </div>
+        {/* ★ここに追加 */}
+        <div style={{ color: "#1976d2", fontWeight: "bold", marginTop: 16 }}>
+          unitPriorityが0より大きいunitの問題を解いた回数:{" "}
+          {countSolvedInHighPriorityUnits}
+        </div>
+      </div>
     </div>
   );
 }

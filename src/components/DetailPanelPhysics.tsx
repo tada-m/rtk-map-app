@@ -565,6 +565,8 @@ export default function DetailPanelPhysics({
           { scs: newScs, scsReason: newScsReason, timestamp: new Date() },
         ];
       }
+      // ★ここを追加
+      newRecords[problemId].probremPriority = newPriority;
       // uniqueRelatedUnitIdsも返す
       return { newRecords, relatedUnitIds: uniqueRelatedUnitIds };
     }
